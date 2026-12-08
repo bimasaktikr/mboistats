@@ -1,7 +1,10 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:mboistats/services/bps_api_service.dart';
+import 'package:mboistats/services/performance_monitor.dart';
 import 'package:mboistats/theme.dart';
 
 /// Reusable Native Flutter Widget untuk menampilkan data BPS Web API
@@ -23,6 +26,7 @@ class BpsNativeDataPage extends StatefulWidget {
 }
 
 class _BpsNativeDataPageState extends State<BpsNativeDataPage> {
+  PerformanceSession? _perfSession;
   http.Client? _httpClient;
   BpsDataResult? _data;
   bool _isLoading = true;
@@ -43,11 +47,19 @@ class _BpsNativeDataPageState extends State<BpsNativeDataPage> {
   @override
   void initState() {
     super.initState();
+    _perfSession = PerformanceMonitor.startViewerSession(
+      format: 'sektoral',
+      label: '${widget.title} (var:${widget.varId})',
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _perfSession?.markInitialFrame();
+    });
     _fetchData();
   }
 
   @override
   void dispose() {
+    _perfSession?.dispose();
     _httpClient?.close();
     super.dispose();
   }
@@ -57,6 +69,16 @@ class _BpsNativeDataPageState extends State<BpsNativeDataPage> {
     _httpClient = http.Client();
 
     try {
+      if (!forceRefresh) {
+        final dir = await getApplicationDocumentsDirectory();
+        final cacheFile = File('${dir.path}/bps_var_${widget.varId}.json');
+        final hasCache =
+            await cacheFile.exists() && (await cacheFile.length()) > 0;
+        _perfSession?.markSource(hasCache ? 'cache' : 'network');
+      } else {
+        _perfSession?.markSource('network');
+      }
+
       final result = await BpsApiService.fetchData(
         varId: widget.varId,
         maxYears: widget.maxYears,
@@ -64,9 +86,16 @@ class _BpsNativeDataPageState extends State<BpsNativeDataPage> {
         forceRefresh: forceRefresh,
       );
       if (mounted) {
+        _perfSession?.markSignalCandidate();
         setState(() {
           _data = result;
           _isLoading = false;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _perfSession?.markMeaningfulPaint(
+            detail:
+                'varId=${widget.varId},series=${result.series.length},years=${result.years.length}',
+          );
         });
       }
     } catch (e) {

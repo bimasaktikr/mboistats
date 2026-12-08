@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:mboistats/theme.dart';
 import 'package:mboistats/services/bps_api_service.dart';
+import 'package:mboistats/services/performance_monitor.dart';
 import 'package:mboistats/utils/download_helper.dart';
 
 /// Native Flutter Infographic Viewer (dev-v2-native)
@@ -27,6 +28,7 @@ class GlobalImageViewer extends StatefulWidget {
 class _GlobalImageViewerState extends State<GlobalImageViewer> {
   final TransformationController _transformationController =
       TransformationController();
+  PerformanceSession? _perfSession;
   http.Client? _httpClient;
   late String _activeUrl;
   Uint8List? _imageBytes;
@@ -38,11 +40,19 @@ class _GlobalImageViewerState extends State<GlobalImageViewer> {
   void initState() {
     super.initState();
     _activeUrl = widget.imageUrl;
+    _perfSession = PerformanceMonitor.startViewerSession(
+      format: 'infografis',
+      label: widget.title,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _perfSession?.markInitialFrame();
+    });
     _loadImage();
   }
 
   @override
   void dispose() {
+    _perfSession?.dispose();
     _httpClient?.close();
     _transformationController.dispose();
     super.dispose();
@@ -101,6 +111,7 @@ class _GlobalImageViewerState extends State<GlobalImageViewer> {
       if (await file.exists() && (await file.length()) > 0) {
         final bytes = await file.readAsBytes();
         if (_isValidImageBytes(bytes)) {
+          _perfSession?.markSource('cache');
           if (mounted) {
             setState(() {
               _imageBytes = bytes;
@@ -154,6 +165,7 @@ class _GlobalImageViewerState extends State<GlobalImageViewer> {
         final validBytes = response.bodyBytes;
         final targetFile = await _getCacheFile(_activeUrl);
         await targetFile.writeAsBytes(validBytes);
+        _perfSession?.markSource('network');
         if (mounted) {
           setState(() {
             _imageBytes = validBytes;
@@ -262,6 +274,16 @@ class _GlobalImageViewerState extends State<GlobalImageViewer> {
                     child: Image.memory(
                       _imageBytes!,
                       fit: BoxFit.contain,
+                      frameBuilder:
+                          (context, child, frame, wasSynchronouslyLoaded) {
+                        if (frame != null || wasSynchronouslyLoaded) {
+                          _perfSession?.markSignalCandidate();
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            _perfSession?.markMeaningfulPaint();
+                          });
+                        }
+                        return child;
+                      },
                       errorBuilder: (context, error, stackTrace) {
                         WidgetsBinding.instance.addPostFrameCallback((_) async {
                           await _invalidateCacheFile();

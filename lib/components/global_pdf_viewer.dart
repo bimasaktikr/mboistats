@@ -8,6 +8,7 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:mboistats/theme.dart';
 import 'package:mboistats/services/bps_api_service.dart';
 import 'package:mboistats/services/logger_service.dart';
+import 'package:mboistats/services/performance_monitor.dart';
 import 'package:mboistats/utils/download_helper.dart';
 
 /// Native Flutter PDF Viewer (dev-v2-native)
@@ -33,6 +34,7 @@ class GlobalPDFViewer extends StatefulWidget {
 
 class _GlobalPDFViewerState extends State<GlobalPDFViewer> {
   final PdfViewerController _pdfViewerController = PdfViewerController();
+  PerformanceSession? _perfSession;
   http.Client? _httpClient;
   late String _activeUrl;
   bool _isDownloading = false;
@@ -44,11 +46,22 @@ class _GlobalPDFViewerState extends State<GlobalPDFViewer> {
   void initState() {
     super.initState();
     _activeUrl = widget.pdfUrl;
+    final fmt = widget.contentType?.toLowerCase() == 'publikasi'
+        ? 'pdf_publikasi'
+        : (widget.contentType?.toLowerCase() ?? 'pdf');
+    _perfSession = PerformanceMonitor.startViewerSession(
+      format: fmt,
+      label: widget.title,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _perfSession?.markInitialFrame();
+    });
     _loadPdf();
   }
 
   @override
   void dispose() {
+    _perfSession?.dispose();
     _httpClient?.close();
     _pdfViewerController.dispose();
     super.dispose();
@@ -98,6 +111,7 @@ class _GlobalPDFViewerState extends State<GlobalPDFViewer> {
       if (await file.exists() && (await file.length()) > 0) {
         final bytes = await file.readAsBytes();
         if (_isValidPdfBytes(bytes)) {
+          _perfSession?.markSource('cache');
           if (mounted) {
             setState(() {
               _pdfBytes = bytes;
@@ -147,6 +161,7 @@ class _GlobalPDFViewerState extends State<GlobalPDFViewer> {
         final validBytes = response.bodyBytes;
         final targetFile = await _getCacheFile(_activeUrl);
         await targetFile.writeAsBytes(validBytes);
+        _perfSession?.markSource('network');
         if (mounted) {
           setState(() {
             _pdfBytes = validBytes;
@@ -249,6 +264,14 @@ class _GlobalPDFViewerState extends State<GlobalPDFViewer> {
               ? SfPdfViewer.memory(
                   _pdfBytes!,
                   controller: _pdfViewerController,
+                  onDocumentLoaded: (PdfDocumentLoadedDetails details) {
+                    _perfSession?.markSignalCandidate();
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      _perfSession?.markMeaningfulPaint(
+                        detail: 'pages=${details.document.pages.count}',
+                      );
+                    });
+                  },
                   onDocumentLoadFailed:
                       (PdfDocumentLoadFailedDetails details) async {
                     await _invalidateCacheFile();
