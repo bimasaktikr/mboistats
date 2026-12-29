@@ -1,17 +1,16 @@
 
 import 'package:flutter/material.dart';
-import 'package:flutter_file_downloader/flutter_file_downloader.dart';
 import 'package:html/parser.dart';
 import 'package:html_unescape/html_unescape.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 import 'package:carousel_slider/carousel_slider.dart';
 import 'package:saf/saf.dart';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
-import 'dart:io';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:fluttertoast/fluttertoast.dart';
-
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:mboistats/components/bps_cover_image.dart';
+import 'package:mboistats/services/bps_api_service.dart';
+import 'package:mboistats/services/logger_service.dart';
+import 'package:mboistats/components/global_pdf_viewer.dart';
+import 'package:mboistats/utils/download_helper.dart';
 import '../theme.dart';
 
 class CarouselPublikasi extends StatefulWidget {
@@ -32,21 +31,53 @@ class _CarouselPublikasiState extends State<CarouselPublikasi> {
   }
 
   Future<void> fetchData() async {
+    // 1. Prioritaskan WebAPI BPS live agar cover & PDF memakai token terbaru (HTTP 200)
     try {
-      final response = await http.get(Uri.parse('http://webapi.bps.go.id/v1/api/list/domain/3573/model/publication/lang/ind/page/1/key/9db89e91c3c142df678e65a78c4e547f'));
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final publications = (data['data'][1] as List).cast<Map<String, dynamic>>();
-        setState(() {
-          dataPublikasi = publications;
-        });
-      } else {
-        throw Exception('Gagal mendapatkan data.');
+      final publications = await BpsApiService.fetchLiveContentList(
+        model: 'publication',
+        page: 1,
+      );
+      if (publications.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            dataPublikasi = publications.map((item) => {
+              'id': item['id']?.toString(),
+              'title': item['title'] ?? '',
+              'cover': item['cover_url'] ?? item['cover'] ?? '',
+              'pdf': item['content_url'] ?? item['pdf'] ?? '',
+              'abstract': item['abstract'] ?? '',
+              'rl_date': item['rl_date'] ?? '',
+              'size': item['size'] ?? '',
+            }).toList();
+          });
+        }
+        return;
       }
-    } catch (error) {
+    } catch (_) {}
 
-    }
+    // 2. Fallback ke Supabase contents
+    try {
+      final response = await Supabase.instance.client
+          .from('contents')
+          .select()
+          .or('content_type.eq.publikasi,action_type.eq.view_publikasi_pdf')
+          .order('created_at', ascending: false)
+          .limit(10);
+      final list = List<Map<String, dynamic>>.from(response);
+      if (list.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            dataPublikasi = list.map((item) => {
+              'id': item['id']?.toString(),
+              'title': item['title'] ?? item['item_name'],
+              'cover': item['cover_url'],
+              'pdf': item['content_url'],
+              'rl_date': item['created_at']?.toString().split('T')[0],
+            }).toList();
+          });
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -95,7 +126,7 @@ class _CarouselPublikasiState extends State<CarouselPublikasi> {
                   borderRadius: BorderRadius.circular(15),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.2),
+                      color: Colors.black.withValues(alpha: 0.2),
                       spreadRadius: 2,
                       blurRadius: 8,
                       offset: const Offset(0, 4),
@@ -104,10 +135,18 @@ class _CarouselPublikasiState extends State<CarouselPublikasi> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(15),
-                  child: Image.network(
-                    item['cover'],
+                  child: BpsCoverImage(
+                    imageUrl: (item['cover'] ?? '').toString(),
+                    title: (item['title'] ?? '').toString(),
+                    contentType: 'publikasi',
                     width: MediaQuery.of(context).size.width,
                     fit: BoxFit.cover,
+                    fallback: Container(
+                      color: blueLighter,
+                      child: const Center(
+                        child: Icon(Icons.book, color: blueNormal, size: 48),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -116,22 +155,6 @@ class _CarouselPublikasiState extends State<CarouselPublikasi> {
         ),
       ],
     );
-  }
-
-  Future<bool> _checkPermission() async {
-    if (Platform.isAndroid || Platform.isIOS) {
-      var permissionStatus = await Permission.storage.status;
-
-      if (permissionStatus.isDenied) {
-        await Permission.storage.request();
-        await saf.getDirectoryPermission(isDynamic: true);
-        return permissionStatus.isGranted;
-      }
-      else {
-        return permissionStatus.isGranted;
-      }
-    }
-    return true;
   }
 
   void openDownloadConfirmation(BuildContext context, String tautan, String judul, String deskripsi, String tglrilis, String ukuran) {
@@ -199,7 +222,19 @@ class _CarouselPublikasiState extends State<CarouselPublikasi> {
                 TextButton(
                   onPressed: () {
                     Navigator.pop(context);
-                    openPdfDirectly(context, tautan);
+                    final item = dataPublikasi.firstWhere((x) => x['pdf'] == tautan, orElse: () => {});
+                    final coverUrl = item['cover'] as String?;
+                    final contentId = item['id']?.toString();
+                    LoggerService.logActivity(
+                      actionType: 'view_publikasi_pdf',
+                      contentType: 'publikasi',
+                      contentId: contentId,
+                      sectorCategory: LoggerService.classifySector(judul),
+                      itemName: judul,
+                      coverUrl: coverUrl,
+                      contentUrl: tautan,
+                    );
+                    openPdfDirectly(context, tautan, judul);
                   },
                   child: const Text("Buka PDF"),
                 ),
@@ -213,86 +248,24 @@ class _CarouselPublikasiState extends State<CarouselPublikasi> {
   }
 
   Future<void> downloadAndShowConfirmation(BuildContext context, String pdfUrl, String fileName) async {
-    // Check if the necessary permissions are granted
-    if (await _checkPermission()) {
-      try {
-        Fluttertoast.showToast(
-          msg: "Berkas publikasi sedang diunduh.",
-          toastLength: Toast.LENGTH_LONG,
-          gravity: ToastGravity.CENTER,
-          timeInSecForIosWeb: 1,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
+    final item = dataPublikasi.firstWhere((x) => x['pdf'] == pdfUrl, orElse: () => {});
+    final coverUrl = item['cover'] as String?;
+    final contentId = item['id']?.toString();
 
-        //Download a single file
-        FileDownloader.downloadFile(
-            url: pdfUrl,
-            name: fileName,
-            downloadDestination: DownloadDestinations.publicDownloads,
-            onProgress: (fileName, double progress) {
-
-            },
-            onDownloadCompleted: (String path) {
-              //Renaming File Extension
-              String fileExt = path.substring(path.lastIndexOf('.'),path.length);
-              File downloadedFile = File('/storage/emulated/0/Download/$fileName$fileExt');
-              downloadedFile.rename(downloadedFile.path.replaceAll(".php", ".pdf"));
-
-              Fluttertoast.showToast(
-                msg: 'Publikasi "$fileName.pdf" telah disimpan dalam Folder Download.',
-                toastLength: Toast.LENGTH_LONG,
-                gravity: ToastGravity.CENTER,
-                timeInSecForIosWeb: 1,
-                backgroundColor: Colors.blue,
-                textColor: Colors.white,
-                fontSize: 16.0,
-              );
-            },
-            onDownloadError: (String error) {
-              Navigator.pop(context); // Close the download dialog
-              Fluttertoast.showToast(
-                msg: "Gagal mengunduh berkas.",
-                toastLength: Toast.LENGTH_SHORT,
-                gravity: ToastGravity.CENTER,
-                timeInSecForIosWeb: 1,
-                backgroundColor: Colors.blue,
-                textColor: Colors.white,
-                fontSize: 16.0,
-              );
-            });
-      } catch (error) {
-        Navigator.pop(context); // Close the download dialog
-        Fluttertoast.showToast(
-          msg: "Terjadi kesalahan saat mengunduh. $error",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          timeInSecForIosWeb: 1,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-      }
-    }
-    else {
-      // Display a message indicating that the application is not authorized
-      Fluttertoast.showToast(
-        msg: "Aplikasi belum diizinkan untuk mengakses penyimpanan.",
-        toastLength: Toast.LENGTH_SHORT,
-        gravity: ToastGravity.CENTER,
-        timeInSecForIosWeb: 1,
-        backgroundColor: Colors.blue,
-        textColor: Colors.white,
-        fontSize: 16.0,
-      );
-    }
+    await DownloadHelper.downloadDocument(
+      context,
+      url: pdfUrl,
+      fileName: fileName,
+      contentId: contentId,
+      coverUrl: coverUrl,
+      sectorCategory: LoggerService.classifySector(fileName),
+    );
   }
-  void openPdfDirectly(BuildContext context, String pdfUrl) {
+  void openPdfDirectly(BuildContext context, String pdfUrl, String title) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => PDFViewer(pdfUrl: pdfUrl),
+        builder: (context) => GlobalPDFViewer(pdfUrl: pdfUrl, title: title),
       ),
     );
   }

@@ -1,32 +1,77 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mboistats/route-manager.dart';
 // import 'package:connectivity/connectivity.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:webview_flutter_plus/webview_flutter_plus.dart';
+import 'package:mboistats/services/logger_service.dart';
+import 'package:mboistats/services/activity_observer.dart';
+import 'package:mboistats/services/performance_monitor.dart';
+import 'package:mboistats/theme.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:mboistats/config/supabase_config.dart';
 
-LocalhostServer localhostServer = LocalhostServer();
+// Global theme notifier for dark mode
+final AppThemeNotifier appThemeNotifier = AppThemeNotifier();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
+  await LoggerService.init();
 
-  await localhostServer.start(port: 0);
+  await Supabase.initialize(
+    url: SupabaseConfig.url,
+    anonKey: SupabaseConfig.anonKey,
+  );
+
   runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({Key? key}) : super(key: key);
 
+  static final RouteObserver<ModalRoute<void>> routeObserver = RouteObserver<ModalRoute<void>>();
+
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: ConnectivityWrapper(
-        child: MaterialApp(
+    return ListenableBuilder(
+      listenable: appThemeNotifier,
+      builder: (context, _) {
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: appThemeNotifier.currentTheme,
           initialRoute: '/splash',
-          routes: RouteManager.routes,
-        ),
-      ),
+          onGenerateRoute: (settings) {
+            final builder = RouteManager.routes[settings.name];
+            if (builder != null) {
+              return PageRouteBuilder(
+                settings: settings,
+                pageBuilder: (context, animation, secondaryAnimation) => builder(context),
+                transitionsBuilder: (context, animation, secondaryAnimation, child) {
+                  return FadeTransition(
+                    opacity: animation,
+                    child: child,
+                  );
+                },
+                transitionDuration: const Duration(milliseconds: 200),
+              );
+            }
+            return null;
+          },
+          navigatorObservers: [
+            PerfNavigatorObserver(),
+            ActivityLoggingObserver(),
+            routeObserver,
+          ],
+          builder: (context, child) {
+            return ConnectivityWrapper(
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+        );
+      },
     );
   }
 }

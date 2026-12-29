@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:http/http.dart' as http;
 import 'package:mboistats/theme.dart';
+import 'package:mboistats/components/global_pdf_viewer.dart';
 import 'package:saf/saf.dart';
 import 'dart:convert';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
-import 'dart:io';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:flutter_file_downloader/flutter_file_downloader.dart';
 import 'package:html_unescape/html_unescape.dart';
 import 'package:html/parser.dart' show parse;
+import 'package:mboistats/services/logger_service.dart';
+import 'package:mboistats/utils/download_helper.dart';
 
 class PublikasiPage extends StatefulWidget {
   const PublikasiPage({Key? key}) : super(key: key);
@@ -174,25 +173,29 @@ class _PublikasiPageState extends State<PublikasiPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          parse(HtmlUnescape().convert(dataPublikasi[index]["abstract"])).body?.text ?? '',
+                          dataPublikasi[index]["abstract"] != null && (dataPublikasi[index]["abstract"] as String).isNotEmpty
+                              ? (parse(HtmlUnescape().convert(dataPublikasi[index]["abstract"])).body?.text ?? '')
+                              : (dataPublikasi[index]["title"] ?? ''),
                           style: TextStyle(fontSize: 13, color: dark1),
                           textAlign: TextAlign.justify,
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          "Ukuran Berkas: ${dataPublikasi[index]["size"].replaceAll('.', ',')}",
-                          style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey
+                        if (dataPublikasi[index]["size"] != null)
+                          Text(
+                            "Ukuran Berkas: ${(dataPublikasi[index]["size"] as String).replaceAll('.', ',')}",
+                            style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey
+                            ),
                           ),
-                        ),
-                        Text(
-                          "Tanggal Rilis: ${dataPublikasi[index]["rl_date"]}",
-                          style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey
+                        if (dataPublikasi[index]["rl_date"] != null || dataPublikasi[index]["created_at"] != null)
+                          Text(
+                            "Tanggal Rilis: ${dataPublikasi[index]["rl_date"] ?? dataPublikasi[index]["created_at"]?.toString().split('T')[0] ?? ''}",
+                            style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -220,7 +223,16 @@ class _PublikasiPageState extends State<PublikasiPage> {
                 TextButton(
                   onPressed: () {
                     Navigator.pop(context);
-                    openPdfDirectly(context, pdfUrl);
+                    String fileName = dataPublikasi[index]["title"];
+                    LoggerService.logActivity(
+                      actionType: 'view_publikasi_pdf',
+                      contentType: 'publikasi',
+                      sectorCategory: LoggerService.classifySector(fileName),
+                      itemName: fileName,
+                      coverUrl: dataPublikasi[index]["cover"],
+                      contentUrl: pdfUrl,
+                    );
+                    openPdfDirectly(context, pdfUrl, fileName);
                   },
                   child: const Text("Buka PDF"),
                 ),
@@ -233,87 +245,23 @@ class _PublikasiPageState extends State<PublikasiPage> {
   }
 
   Future<void> downloadAndShowConfirmation(BuildContext context, String pdfUrl, String fileName) async {
-    if (await _checkPermission()) {
-      try {
-        Fluttertoast.showToast(
-          msg: "Berkas publikasi sedang diunduh.",
-          toastLength: Toast.LENGTH_LONG,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
+    final item = dataPublikasi.firstWhere((x) => x['pdf'] == pdfUrl, orElse: () => {});
+    final coverUrl = item['cover'] as String?;
 
-        FileDownloader.downloadFile(
-            url: pdfUrl,
-            name: fileName,
-            downloadDestination: DownloadDestinations.publicDownloads,
-            onProgress: (fileName, double progress) {},
-            onDownloadCompleted: (String path) {
-              File downloadedFile = File('/storage/emulated/0/Download/\$fileName\$fileExt');
-              downloadedFile.rename(downloadedFile.path.replaceAll(".php", ".pdf"));
-
-              Fluttertoast.showToast(
-                msg: 'Publikasi "\$fileName.pdf" telah disimpan dalam Folder Download.',
-                toastLength: Toast.LENGTH_LONG,
-                gravity: ToastGravity.CENTER,
-                backgroundColor: Colors.blue,
-                textColor: Colors.white,
-                fontSize: 16.0,
-              );
-            },
-            onDownloadError: (String error) {
-              Fluttertoast.showToast(
-                msg: "Gagal mengunduh berkas.",
-                toastLength: Toast.LENGTH_SHORT,
-                gravity: ToastGravity.CENTER,
-                backgroundColor: Colors.blue,
-                textColor: Colors.white,
-                fontSize: 16.0,
-              );
-            });
-      } catch (error) {
-        Fluttertoast.showToast(
-          msg: "Terjadi kesalahan saat mengunduh. \$error",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-      }
-    } else {
-      Fluttertoast.showToast(
-        msg: "Aplikasi belum diizinkan untuk mengakses penyimpanan.",
-        toastLength: Toast.LENGTH_SHORT,
-        gravity: ToastGravity.CENTER,
-        backgroundColor: Colors.blue,
-        textColor: Colors.white,
-        fontSize: 16.0,
-      );
-    }
+    await DownloadHelper.downloadDocument(
+      context,
+      url: pdfUrl,
+      fileName: fileName,
+      coverUrl: coverUrl,
+      sectorCategory: LoggerService.classifySector(fileName),
+    );
   }
 
-  Future<bool> _checkPermission() async {
-    if (Platform.isAndroid || Platform.isIOS) {
-      var permissionStatus = await Permission.storage.status;
-
-      if (permissionStatus.isDenied) {
-        await Permission.storage.request();
-        await saf.getDirectoryPermission(isDynamic: true);
-        return permissionStatus.isGranted;
-      } else {
-        return permissionStatus.isGranted;
-      }
-    }
-    return true;
-  }
-
-  void openPdfDirectly(BuildContext context, String pdfUrl) {
+  void openPdfDirectly(BuildContext context, String pdfUrl, String title) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => PDFViewer(pdfUrl: pdfUrl),
+        builder: (context) => GlobalPDFViewer(pdfUrl: pdfUrl, title: title),
       ),
     );
   }

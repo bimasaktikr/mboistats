@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:mboistats/services/recommendation_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SplashScreen extends StatefulWidget {
   @override
@@ -15,20 +17,34 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
 
     // Menggunakan Future.delayed untuk mengatur animasi
-    Future.delayed(Duration(seconds: 2), () {
+    Future.delayed(const Duration(seconds: 2), () async {
       setState(() {
-        opacity =
-            0.0; // Mengubah opasitas menjadi 0 untuk menghilangkan tulisan
+        opacity = 0.0; // Mengubah opasitas menjadi 0 untuk menghilangkan tulisan
       });
 
-      // Navigasi ke halaman beranda setelah animasi selesai
-      Future.delayed(Duration(seconds: 1), () {
-        Navigator.pushReplacementNamed(context, '/main');
+      final session = Supabase.instance.client.auth.currentSession;
+
+      Future.delayed(const Duration(seconds: 1), () async {
+        if (mounted) {
+          if (session == null) {
+            Navigator.pushReplacementNamed(context, '/login');
+          } else {
+            // Cek apakah perangkat sudah menyelesaikan onboarding sebelumnya (dengan timeout 1.5 detik)
+            final hasProfile = await RecommendationService.checkProfileExists()
+                .timeout(const Duration(milliseconds: 1500), onTimeout: () => true);
+            
+            if (hasProfile) {
+              Navigator.pushReplacementNamed(context, '/main');
+            } else {
+              Navigator.pushReplacementNamed(context, '/onboarding');
+            }
+          }
+        }
       });
     });
 
     controller = AnimationController(
-      duration: Duration(seconds: 1),
+      duration: const Duration(seconds: 1),
       vsync: this,
     );
 
@@ -43,7 +59,10 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Scaffold(
+      backgroundColor: isDark ? const Color(0xFF121212) : const Color(0xFF1F7BA4),
       body: Center(
         child: Stack(
           alignment: Alignment.center,

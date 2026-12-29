@@ -1,12 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_file_downloader/flutter_file_downloader.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:mboistats/theme.dart';
-import 'dart:io';
-import 'package:permission_handler/permission_handler.dart';
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:saf/saf.dart';
+import 'package:mboistats/utils/download_helper.dart';
 
 class InfografisPages extends StatefulWidget {
   const InfografisPages({Key? key}) : super(key: key);
@@ -28,7 +25,10 @@ class _InfografisPagesState extends State<InfografisPages> {
     super.initState();
     fetchDataInfografis();
     _scrollController.addListener(() {
-      if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200 && !isLoading && hasMore) {
+      if (_scrollController.position.pixels >=
+              _scrollController.position.maxScrollExtent - 200 &&
+          !isLoading &&
+          hasMore) {
         fetchDataInfografis();
       }
     });
@@ -42,7 +42,8 @@ class _InfografisPagesState extends State<InfografisPages> {
 
   Future<void> fetchDataInfografis() async {
     setState(() => isLoading = true);
-    final String apiUrl = "https://webapi.bps.go.id/v1/api/list/domain/3573/model/infographic/lang/ind/domain/3573/page/$currentPage/key/9db89e91c3c142df678e65a78c4e547f";
+    final String apiUrl =
+        "https://webapi.bps.go.id/v1/api/list/domain/3573/model/infographic/lang/ind/domain/3573/page/$currentPage/key/9db89e91c3c142df678e65a78c4e547f";
 
     try {
       final response = await http.get(Uri.parse(apiUrl));
@@ -68,7 +69,8 @@ class _InfografisPagesState extends State<InfografisPages> {
     }
   }
 
-  void openDownloadConfirmation(BuildContext context, String imageUrl, int index, String imageTitle) async {
+  void openDownloadConfirmation(BuildContext context, String imageUrl,
+      int index, String imageTitle) async {
     try {
       bool confirmDownload = await showDialog(
         context: context,
@@ -79,33 +81,34 @@ class _InfografisPagesState extends State<InfografisPages> {
               textAlign: TextAlign.center,
               style: bold16.copyWith(color: dark1),
             ),
-              content: SingleChildScrollView(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Image.network(
-                            dataInfografis[index]['img'],
-                            fit: BoxFit.fill,
-                            errorBuilder: (context, error, stackTrace) => const Icon(Icons.image_not_supported),
+            content: SingleChildScrollView(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Image.network(
+                          dataInfografis[index]['img'],
+                          fit: BoxFit.fill,
+                          errorBuilder: (context, error, stackTrace) =>
+                              const Icon(Icons.image_not_supported),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          "Tanggal Rilis: ${dataInfografis[index]["date"]}",
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            "Tanggal Rilis: ${dataInfografis[index]["date"]}",
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+            ),
             actions: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -119,7 +122,8 @@ class _InfografisPagesState extends State<InfografisPages> {
                     onPressed: () async {
                       Navigator.pop(context, false);
                       String imageTitle = dataInfografis[index]["title"];
-                      await downloadAndShowConfirmation(context, imageUrl, imageTitle);
+                      await downloadAndShowConfirmation(
+                          context, imageUrl, imageTitle);
                     },
                     child: const Text("Unduh"),
                   ),
@@ -133,79 +137,17 @@ class _InfografisPagesState extends State<InfografisPages> {
       if (confirmDownload == true) {
         downloadAndShowConfirmation(context, imageUrl, imageTitle);
       }
-    } catch (error) {
-
-    }
+    } catch (error) {}
   }
 
-  Future<void> downloadAndShowConfirmation(BuildContext context, String pdfUrl, String fileName) async {
-    if (await _checkPermission()) {
-      try {
-        Fluttertoast.showToast(
-          msg: "Berkas infografis sedang diunduh.",
-          toastLength: Toast.LENGTH_LONG,
-          gravity: ToastGravity.CENTER,
-          timeInSecForIosWeb: 1,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-
-        FileDownloader.downloadFile(
-            url: pdfUrl,
-            name: fileName,
-            downloadDestination: DownloadDestinations.publicDownloads,
-            onProgress: (fileName, double progress) {},
-            onDownloadCompleted: (String path) {
-              String fileExt = path.substring(path.lastIndexOf('.'), path.length);
-              File downloadedFile = File('/storage/emulated/0/Download/$fileName$fileExt');
-              downloadedFile.rename(downloadedFile.path.replaceAll('.php', '.jpg'));
-
-              Fluttertoast.showToast(
-                msg: 'Infografis $fileName.jpg telah disimpan dalam Folder Download.',
-                toastLength: Toast.LENGTH_LONG,
-                gravity: ToastGravity.CENTER,
-                timeInSecForIosWeb: 1,
-                backgroundColor: Colors.blue,
-                textColor: Colors.white,
-                fontSize: 16.0,
-              );
-            },
-            onDownloadError: (String error) {
-              Navigator.pop(context);
-              Fluttertoast.showToast(
-                msg: "Gagal mengunduh berkas.",
-                toastLength: Toast.LENGTH_SHORT,
-                gravity: ToastGravity.CENTER,
-                timeInSecForIosWeb: 1,
-                backgroundColor: Colors.blue,
-                textColor: Colors.white,
-                fontSize: 16.0,
-              );
-            });
-      } catch (error) {
-        Navigator.pop(context);
-        Fluttertoast.showToast(
-          msg: "Terjadi kesalahan saat mengunduh. $error",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          timeInSecForIosWeb: 1,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-      }
-    } else {
-      Fluttertoast.showToast(
-        msg: "Aplikasi belum diizinkan untuk mengakses penyimpanan.",
-        toastLength: Toast.LENGTH_SHORT,
-        gravity: ToastGravity.CENTER,
-        timeInSecForIosWeb: 1,
-        backgroundColor: Colors.blue,
-        textColor: Colors.white,
-        fontSize: 16.0,
-      );
-    }
+  Future<void> downloadAndShowConfirmation(
+      BuildContext context, String pdfUrl, String fileName) async {
+    await DownloadHelper.downloadInfografis(
+      context,
+      url: pdfUrl,
+      fileName: fileName,
+      coverUrl: pdfUrl,
+    );
   }
 
   @override
@@ -235,9 +177,17 @@ class _InfografisPagesState extends State<InfografisPages> {
 
           return InkWell(
             onTap: () {
-              String imageUrl = dataInfografis[index]["img"];
-              String title = dataInfografis[index]["title"];
-              openDownloadConfirmation(context, imageUrl, index, title);
+              final String imageUrl = dataInfografis[index]["img"] ?? '';
+              final String title =
+                  dataInfografis[index]["title"] ?? 'Infografis';
+              Navigator.pushNamed(
+                context,
+                '/image_viewer',
+                arguments: {
+                  'imageUrl': imageUrl,
+                  'title': title,
+                },
+              );
             },
             child: Container(
               clipBehavior: Clip.hardEdge,
@@ -261,7 +211,8 @@ class _InfografisPagesState extends State<InfografisPages> {
                       dataInfografis[index]['img'],
                       fit: BoxFit.cover,
                       width: double.infinity,
-                      errorBuilder: (context, error, stackTrace) => const Icon(Icons.image_not_supported),
+                      errorBuilder: (context, error, stackTrace) =>
+                          const Icon(Icons.image_not_supported),
                     ),
                   ),
                   Padding(
@@ -291,20 +242,5 @@ class _InfografisPagesState extends State<InfografisPages> {
         },
       ),
     );
-  }
-
-  Future<bool> _checkPermission() async {
-    if (Platform.isAndroid || Platform.isIOS) {
-      var permissionStatus = await Permission.storage.status;
-
-      if (permissionStatus.isDenied) {
-        await Permission.storage.request();
-        await saf.getDirectoryPermission(isDynamic: true);
-        return permissionStatus.isGranted;
-      } else {
-        return permissionStatus.isGranted;
-      }
-    }
-    return true;
   }
 }
