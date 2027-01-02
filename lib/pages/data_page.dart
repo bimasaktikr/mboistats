@@ -1,16 +1,12 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:fluttertoast/fluttertoast.dart';
-import 'package:open_file/open_file.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:flutter_file_downloader/flutter_file_downloader.dart';
-import 'dart:convert';
 import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:mboistats/components/bps_cover_image.dart';
 import 'package:mboistats/components/footer.dart';
+import 'package:mboistats/services/bps_api_service.dart';
 import 'package:mboistats/services/logger_service.dart';
 import 'package:mboistats/services/youtube_service.dart';
+import 'package:mboistats/utils/download_helper.dart';
 import 'package:mboistats/theme.dart';
 
 class DataPage extends StatefulWidget {
@@ -157,146 +153,81 @@ class _DataPageState extends State<DataPage> {
         });
       }
     } catch (e) {
-      print("Inline search error: $e");
+      debugPrint("Inline search error: $e");
       if (mounted) setState(() => _isSearching = false);
     }
   }
 
-  Future<void> _fetchBrsData() async {
+  Future<List<Map<String, dynamic>>> _fetchSectionItems({
+    required String bpsModel,
+    required String supabaseFilter,
+  }) async {
+    // 1. Prioritaskan BPS WebAPI live agar cover_url & content_url selalu memakai token terbaru (HTTP 200)
+    try {
+      final liveList = await BpsApiService.fetchLiveContentList(
+        model: bpsModel,
+        page: 1,
+      );
+      if (liveList.isNotEmpty) {
+        liveList.sort(_compareByNewest);
+        return liveList;
+      }
+    } catch (_) {}
+
+    // 2. Fallback ke Supabase contents jika BPS API offline/timeout
     try {
       final response = await Supabase.instance.client
           .from('contents')
           .select()
-          .or('content_type.eq.brs,action_type.eq.view_brs_pdf')
+          .or(supabaseFilter)
           .order('created_at', ascending: false)
           .limit(30)
           .timeout(const Duration(seconds: 4));
 
       final list = List<Map<String, dynamic>>.from(response);
       list.sort(_compareByNewest);
-
-      if (list.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _brsItems = list;
-            _loadingBrs = false;
-          });
-        }
-        return;
-      }
-    } catch (_) {}
-
-    // Fallback BPS API
-    try {
-      final response = await http.get(
-        Uri.parse('https://webapi.bps.go.id/v1/api/list/model/pressrelease/lang/ind/domain/3573/page/1/key/9db89e91c3c142df678e65a78c4e547f'),
-        headers: {'User-Agent': 'Mozilla/5.0'},
-      ).timeout(const Duration(seconds: 5));
-      if (response.statusCode == 200) {
-        final parsed = json.decode(response.body);
-        final list = List<Map<String, dynamic>>.from(parsed['data'][1]);
-        list.sort(_compareByNewest);
-        if (mounted) {
-          setState(() {
-            _brsItems = list;
-            _loadingBrs = false;
-          });
-        }
-      }
+      return list;
     } catch (_) {
-      if (mounted) setState(() => _loadingBrs = false);
+      return [];
+    }
+  }
+
+  Future<void> _fetchBrsData() async {
+    final list = await _fetchSectionItems(
+      bpsModel: 'pressrelease',
+      supabaseFilter: 'content_type.eq.brs,action_type.eq.view_brs_pdf',
+    );
+    if (mounted) {
+      setState(() {
+        _brsItems = list;
+        _loadingBrs = false;
+      });
     }
   }
 
   Future<void> _fetchInfografisData() async {
-    try {
-      final response = await Supabase.instance.client
-          .from('contents')
-          .select()
-          .or('content_type.eq.infografis,action_type.eq.download_file')
-          .order('created_at', ascending: false)
-          .limit(30)
-          .timeout(const Duration(seconds: 4));
-
-      final list = List<Map<String, dynamic>>.from(response);
-      list.sort(_compareByNewest);
-
-      if (list.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _infografisItems = list;
-            _loadingInfografis = false;
-          });
-        }
-        return;
-      }
-    } catch (_) {}
-
-    // Fallback BPS API
-    try {
-      final response = await http.get(
-        Uri.parse('https://webapi.bps.go.id/v1/api/list/domain/3573/model/infographic/lang/ind/domain/3573/page/1/key/9db89e91c3c142df678e65a78c4e547f'),
-        headers: {'User-Agent': 'Mozilla/5.0'},
-      ).timeout(const Duration(seconds: 5));
-      if (response.statusCode == 200) {
-        final parsed = json.decode(response.body);
-        final list = List<Map<String, dynamic>>.from(parsed['data'][1]);
-        list.sort(_compareByNewest);
-        if (mounted) {
-          setState(() {
-            _infografisItems = list;
-            _loadingInfografis = false;
-          });
-        }
-      }
-    } catch (_) {
-      if (mounted) setState(() => _loadingInfografis = false);
+    final list = await _fetchSectionItems(
+      bpsModel: 'infographic',
+      supabaseFilter: 'content_type.eq.infografis,action_type.eq.download_file',
+    );
+    if (mounted) {
+      setState(() {
+        _infografisItems = list;
+        _loadingInfografis = false;
+      });
     }
   }
 
   Future<void> _fetchPublikasiData() async {
-    try {
-      final response = await Supabase.instance.client
-          .from('contents')
-          .select()
-          .or('content_type.eq.publikasi,action_type.eq.view_publikasi_pdf')
-          .order('created_at', ascending: false)
-          .limit(30)
-          .timeout(const Duration(seconds: 4));
-
-      final list = List<Map<String, dynamic>>.from(response);
-      list.sort(_compareByNewest);
-
-      if (list.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _publikasiItems = list;
-            _loadingPublikasi = false;
-          });
-        }
-        return;
-      }
-    } catch (_) {}
-
-    // Fallback BPS API
-    try {
-      final response = await http.get(
-        Uri.parse('https://webapi.bps.go.id/v1/api/list/domain/3573/model/publication/lang/ind/page/1/key/9db89e91c3c142df678e65a78c4e547f'),
-        headers: {'User-Agent': 'Mozilla/5.0'},
-      ).timeout(const Duration(seconds: 5));
-      if (response.statusCode == 200) {
-        final parsed = json.decode(response.body);
-        final list = List<Map<String, dynamic>>.from(parsed['data'][1]);
-        list.sort(_compareByNewest);
-        if (mounted) {
-          setState(() {
-            _publikasiItems = list;
-            _loadingPublikasi = false;
-          });
-        }
-      }
-    } catch (_) {
-      if (mounted) setState(() => _loadingPublikasi = false);
+    final list = await _fetchSectionItems(
+      bpsModel: 'publication',
+      supabaseFilter: 'content_type.eq.publikasi,action_type.eq.view_publikasi_pdf',
+    );
+    if (mounted) {
+      setState(() {
+        _publikasiItems = list;
+        _loadingPublikasi = false;
+      });
     }
   }
 
@@ -706,6 +637,7 @@ class _DataPageState extends State<DataPage> {
                     context: context,
                     title: title,
                     pdfUrl: pdfUrl,
+                    contentId: item['id']?.toString(),
                     contentType: 'brs',
                     coverUrl: thumbnail,
                     abstractText: item['abstract'] ?? item['ringkasan'],
@@ -722,15 +654,13 @@ class _DataPageState extends State<DataPage> {
                   Expanded(
                     child: ClipRRect(
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                      child: thumbnail.isNotEmpty
-                          ? Image.network(
-                              thumbnail,
-                              headers: const {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(color: blueLighter, child: const Icon(Icons.newspaper, color: blueNormal)),
-                            )
-                          : Container(color: blueLighter, child: const Icon(Icons.newspaper, color: blueNormal)),
+                      child: BpsCoverImage(
+                        imageUrl: thumbnail,
+                        title: title,
+                        contentType: 'brs',
+                        fit: BoxFit.cover,
+                        fallback: Container(color: blueLighter, child: const Icon(Icons.newspaper, color: blueNormal)),
+                      ),
                     ),
                   ),
                   Padding(
@@ -805,6 +735,8 @@ class _DataPageState extends State<DataPage> {
                 if (displayUrl.isNotEmpty) {
                   LoggerService.logActivity(
                     actionType: 'download_file',
+                    contentType: 'infografis',
+                    contentId: item['id']?.toString(),
                     sectorCategory: LoggerService.classifySector(title),
                     itemName: title,
                     coverUrl: displayUrl,
@@ -821,15 +753,13 @@ class _DataPageState extends State<DataPage> {
                   Expanded(
                     child: ClipRRect(
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                      child: imgUrl.isNotEmpty
-                          ? Image.network(
-                              imgUrl,
-                              headers: const {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(color: blueLighter, child: const Icon(Icons.image, color: blueNormal)),
-                            )
-                          : Container(color: blueLighter, child: const Icon(Icons.image, color: blueNormal)),
+                      child: BpsCoverImage(
+                        imageUrl: imgUrl,
+                        title: title,
+                        contentType: 'infografis',
+                        fit: BoxFit.cover,
+                        fallback: Container(color: blueLighter, child: const Icon(Icons.image, color: blueNormal)),
+                      ),
                     ),
                   ),
                   Padding(
@@ -905,6 +835,8 @@ class _DataPageState extends State<DataPage> {
                     context: context,
                     title: title,
                     pdfUrl: pdfUrl,
+                    contentId: item['id']?.toString(),
+                    contentType: 'publikasi',
                     coverUrl: thumbnail,
                     abstractText: item['abstract'] ?? item['ringkasan'],
                     releaseDate: item['rl_date'] ?? item['created_at']?.toString().split('T')[0],
@@ -920,15 +852,13 @@ class _DataPageState extends State<DataPage> {
                   Expanded(
                     child: ClipRRect(
                       borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-                      child: thumbnail.isNotEmpty
-                          ? Image.network(
-                              thumbnail,
-                              headers: const {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(color: blueLighter, child: const Icon(Icons.book, color: blueNormal)),
-                            )
-                          : Container(color: blueLighter, child: const Icon(Icons.book, color: blueNormal)),
+                      child: BpsCoverImage(
+                        imageUrl: thumbnail,
+                        title: title,
+                        contentType: 'publikasi',
+                        fit: BoxFit.cover,
+                        fallback: Container(color: blueLighter, child: const Icon(Icons.book, color: blueNormal)),
+                      ),
                     ),
                   ),
                   Padding(
@@ -1084,6 +1014,7 @@ class _DataPageState extends State<DataPage> {
     required BuildContext context,
     required String title,
     required String pdfUrl,
+    String? contentId,
     String? contentType,
     String? coverUrl,
     String? abstractText,
@@ -1142,17 +1073,18 @@ class _DataPageState extends State<DataPage> {
                 TextButton(
                   onPressed: () async {
                     Navigator.pop(ctx);
-                    await _downloadAndOpenPdf(pdfUrl, title, coverUrl);
+                    await _downloadAndOpenPdf(pdfUrl, title, contentId, coverUrl, contentType);
                   },
                   child: const Text("Unduh"),
                 ),
                 TextButton(
                   onPressed: () {
                     Navigator.pop(ctx);
-                    final resolvedType = contentType ?? (title.toLowerCase().contains('berita resmi') ? 'brs' : 'publikasi');
+                    final resolvedType = contentType ?? ((title.toLowerCase().contains('berita resmi') || title.toLowerCase().contains('brs')) ? 'brs' : 'publikasi');
                     LoggerService.logActivity(
-                      actionType: 'view_pdf',
+                      actionType: resolvedType == 'brs' ? 'view_brs_pdf' : 'view_publikasi_pdf',
                       contentType: resolvedType,
+                      contentId: contentId,
                       sectorCategory: LoggerService.classifySector(title),
                       itemName: title,
                       coverUrl: coverUrl,
@@ -1161,7 +1093,12 @@ class _DataPageState extends State<DataPage> {
                     Navigator.pushNamed(
                       context,
                       '/pdf_viewer',
-                      arguments: {'pdfUrl': pdfUrl, 'title': title},
+                      arguments: {
+                        'pdfUrl': pdfUrl,
+                        'title': title,
+                        'contentType': resolvedType,
+                        'contentId': contentId,
+                      },
                     );
                   },
                   child: const Text("Buka PDF"),
@@ -1174,100 +1111,16 @@ class _DataPageState extends State<DataPage> {
     );
   }
 
-  Future<void> _downloadAndOpenPdf(String pdfUrl, String fileName, String? coverUrl) async {
+  Future<void> _downloadAndOpenPdf(String pdfUrl, String fileName, String? contentId, String? coverUrl, String? contentType) async {
     final cleanSector = LoggerService.classifySector(fileName);
-
-    if (Platform.isIOS) {
-      try {
-        Fluttertoast.showToast(
-          msg: "Menyiapkan berkas...",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-
-        final response = await http.get(Uri.parse(pdfUrl));
-        if (response.statusCode == 200) {
-          final dir = await getTemporaryDirectory();
-          final cleanName = fileName.replaceAll(RegExp(r'[^\w\s\-\.]'), '_');
-          final filePath = '${dir.path}/$cleanName.pdf';
-          final file = File(filePath);
-          await file.writeAsBytes(response.bodyBytes);
-
-          LoggerService.logActivity(
-            actionType: 'download_file',
-            sectorCategory: cleanSector,
-            itemName: fileName,
-            coverUrl: coverUrl,
-            contentUrl: pdfUrl,
-          );
-
-          await OpenFile.open(filePath);
-        } else {
-          throw Exception("Gagal mengunduh berkas dari server.");
-        }
-      } catch (error) {
-        Fluttertoast.showToast(
-          msg: "Gagal mengunduh: $error",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-      }
-      return;
-    }
-
-    try {
-      Fluttertoast.showToast(
-        msg: "Memulai unduhan...",
-        toastLength: Toast.LENGTH_SHORT,
-        gravity: ToastGravity.CENTER,
-        backgroundColor: Colors.blue,
-        textColor: Colors.white,
-      );
-
-      final cleanName = fileName.replaceAll(RegExp(r'[^\w\s\-\.]'), '_');
-      await FileDownloader.downloadFile(
-        url: pdfUrl,
-        name: cleanName.endsWith('.pdf') ? cleanName : '$cleanName.pdf',
-        onDownloadCompleted: (String path) {
-          LoggerService.logActivity(
-            actionType: 'download_file',
-            sectorCategory: cleanSector,
-            itemName: fileName,
-            coverUrl: coverUrl,
-            contentUrl: pdfUrl,
-          );
-          Fluttertoast.showToast(
-            msg: "Unduhan selesai.",
-            toastLength: Toast.LENGTH_SHORT,
-            gravity: ToastGravity.CENTER,
-            backgroundColor: Colors.blue,
-            textColor: Colors.white,
-          );
-        },
-        onDownloadError: (String error) {
-          Fluttertoast.showToast(
-            msg: "Gagal mengunduh: $error",
-            toastLength: Toast.LENGTH_SHORT,
-            gravity: ToastGravity.CENTER,
-            backgroundColor: Colors.red,
-            textColor: Colors.white,
-          );
-        },
-      );
-    } catch (e) {
-      Fluttertoast.showToast(
-        msg: "Gagal mengunduh: $e",
-        toastLength: Toast.LENGTH_SHORT,
-        gravity: ToastGravity.CENTER,
-        backgroundColor: Colors.red,
-        textColor: Colors.white,
-      );
-    }
+    await DownloadHelper.downloadDocument(
+      context,
+      url: pdfUrl,
+      fileName: fileName,
+      contentId: contentId,
+      coverUrl: coverUrl,
+      contentType: contentType,
+      sectorCategory: cleanSector,
+    );
   }
 }

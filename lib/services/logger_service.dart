@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:mboistats/config/supabase_config.dart';
@@ -14,7 +15,7 @@ class LoggerService {
     // Periksa apakah credentials sudah diisi
     if (SupabaseConfig.url == 'YOUR_SUPABASE_URL' || 
         SupabaseConfig.anonKey == 'YOUR_SUPABASE_ANON_KEY') {
-      print('Warning: Supabase credentials are not set. Logging to Supabase will be bypassed (simulation only).');
+      debugPrint('Warning: Supabase credentials are not set. Logging to Supabase will be bypassed (simulation only).');
       return;
     }
 
@@ -24,9 +25,9 @@ class LoggerService {
         anonKey: SupabaseConfig.anonKey,
       );
       _isInitialized = true;
-      print('Supabase logger service initialized successfully.');
+      debugPrint('Supabase logger service initialized successfully.');
     } catch (e) {
-      print('Error initializing Supabase: $e');
+      debugPrint('Error initializing Supabase: $e');
     }
   }
 
@@ -95,14 +96,17 @@ class LoggerService {
     final item = itemName.toLowerCase();
     final sector = sectorCategory.toLowerCase();
 
-    if (act == 'view_brs_pdf' || (act == 'view_pdf' && item.contains('berita resmi'))) {
+    if (act == 'view_brs_pdf' || act == 'download_brs' || ((act == 'view_pdf' || act == 'download_file') && (item.contains('berita resmi') || item.contains('brs')))) {
       return 'brs';
     }
-    if (act == 'view_publikasi_pdf' || (act == 'view_pdf' && !item.contains('berita resmi'))) {
+    if (act == 'view_publikasi_pdf' || act == 'download_publikasi' || (act == 'view_pdf' && !item.contains('berita resmi'))) {
       return 'publikasi';
     }
-    if (act == 'download_file') {
+    if (act == 'download_infografis' || (act == 'download_file' && item.contains('infografis'))) {
       return 'infografis';
+    }
+    if (act == 'download_file') {
+      return 'publikasi';
     }
     if (act == 'view_page') {
       const systemItems = {
@@ -130,6 +134,7 @@ class LoggerService {
     required String itemName,
     required String actionType,
     String? contentType,
+    String? contentId,
     String? userId,
     String? coverUrl,
     String? contentUrl,
@@ -137,8 +142,8 @@ class LoggerService {
     final deviceId = await getDeviceId();
     final platformName = Platform.isAndroid ? 'android' : (Platform.isIOS ? 'ios' : 'unknown');
     final currentUser = Supabase.instance.client.auth.currentUser;
-    final activeUserId = userId ?? currentUser?.email ?? currentUser?.id;
-    final accountIdentifier = currentUser?.email ?? currentUser?.id ?? "Anonymous";
+    final activeUserId = userId ?? currentUser?.email ?? currentUser?.id ?? 'anonymous';
+    final accountIdentifier = currentUser?.email ?? currentUser?.id ?? 'anonymous';
     final cleanSector = sanitizeSector(sectorCategory);
     final resolvedType = resolveContentType(
       actionType: actionType,
@@ -148,7 +153,7 @@ class LoggerService {
     );
 
     // Selalu cetak log lokal untuk keperluan debugging pengembang
-    print('Activity Logged -> Platform: $platformName | Account: $accountIdentifier | Device: $deviceId | Sektor: $cleanSector | Type: $resolvedType | Item: $itemName | Aksi: $actionType | Cover: $coverUrl | Content: $contentUrl');
+    debugPrint('Activity Logged -> Platform: $platformName | Account: $accountIdentifier | Sektor: $cleanSector | Type: $resolvedType | Item: $itemName | Aksi: $actionType');
 
     const sectorToCategoryId = {
       'perekonomian': 1,
@@ -160,24 +165,29 @@ class LoggerService {
       'kesejahteraan': 7,
     };
     final catId = sectorToCategoryId[cleanSector.toLowerCase()];
-    final moduleName = catId == null ? (cleanSector.isNotEmpty ? cleanSector.toLowerCase() : 'fitur') : 'fitur';
+    final moduleName = resolvedType;
 
     if (!_isInitialized) {
       return;
     }
 
-    // Eksekusi POST request secara non-blocking
-    Supabase.instance.client.from('activity_logs').insert({
+    final payload = <String, dynamic>{
       'action_type': actionType,
       'category_id': catId,
       'module_name': moduleName,
       'title': itemName,
       'platform': platformName,
       'user_id': activeUserId,
-    }).then((_) {
-      print('Activity successfully synced with Supabase.');
+    };
+    if (contentId != null && contentId.isNotEmpty) {
+      payload['contents_id_content'] = contentId;
+    }
+
+    // Eksekusi POST request secara non-blocking
+    Supabase.instance.client.from('activity_logs').insert(payload).then((_) {
+      debugPrint('Activity successfully synced with Supabase.');
     }).catchError((error) {
-      print('Failed to sync log to Supabase: $error');
+      debugPrint('Failed to sync log to Supabase: $error');
     });
   }
 

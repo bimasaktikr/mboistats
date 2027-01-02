@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:mboistats/services/supabase_auth_service.dart';
 import 'package:mboistats/theme.dart';
-// --- TAMBAHAN IMPORT ---
-import 'package:provider/provider.dart';
 
 class AppDrawer extends StatefulWidget {
 
@@ -15,7 +13,7 @@ class AppDrawer extends StatefulWidget {
 }
 
 class _AppDrawerState extends State<AppDrawer> {
-  String _username = 'Tamu';
+  String _username = 'Sahabat Data';
   String _email = 'Selamat datang!';
 
   @override
@@ -25,13 +23,13 @@ class _AppDrawerState extends State<AppDrawer> {
   }
 
   Future<void> _loadUserInfo() async {
-    final authService = context.read<SupabaseAuthService>();
+    final authService = SupabaseAuthService();
     
     final username = authService.getUsername();
     final email = authService.getEmail();
     if (mounted) {
       setState(() {
-        _username = username ?? 'Tamu';
+        _username = username ?? 'Sahabat Data';
         _email = email ?? 'Selamat datang!';
       });
     }
@@ -39,7 +37,7 @@ class _AppDrawerState extends State<AppDrawer> {
 
   Future<void> _logout(BuildContext context) async {
     final navigator = Navigator.of(context);
-    final authService = context.read<SupabaseAuthService>();
+    final authService = SupabaseAuthService();
 
     await authService.signOut();
 
@@ -51,7 +49,7 @@ class _AppDrawerState extends State<AppDrawer> {
   @override
   Widget build(BuildContext context) {
     String avatarLetter =
-        _username.isNotEmpty ? _username[0].toUpperCase() : 'T';
+        _username.isNotEmpty ? _username[0].toUpperCase() : 'S';
 
     return Drawer(
       child: Column(

@@ -1,22 +1,24 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mboistats/route-manager.dart';
 // import 'package:connectivity/connectivity.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-import 'package:webview_flutter_plus/webview_flutter_plus.dart';
 import 'package:mboistats/services/logger_service.dart';
 import 'package:mboistats/services/activity_observer.dart';
+import 'package:mboistats/services/performance_monitor.dart';
 import 'package:mboistats/theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:mboistats/config/supabase_config.dart';
-
-LocalhostServer localhostServer = LocalhostServer();
 
 // Global theme notifier for dark mode
 final AppThemeNotifier appThemeNotifier = AppThemeNotifier();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
   await LoggerService.init();
 
   await Supabase.initialize(
@@ -24,7 +26,6 @@ void main() async {
     anonKey: SupabaseConfig.anonKey,
   );
 
-  await localhostServer.start(port: 0);
   runApp(const MyApp());
 }
 
@@ -60,6 +61,7 @@ class MyApp extends StatelessWidget {
             return null;
           },
           navigatorObservers: [
+            PerfNavigatorObserver(),
             ActivityLoggingObserver(),
             routeObserver,
           ],

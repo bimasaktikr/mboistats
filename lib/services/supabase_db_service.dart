@@ -1,11 +1,9 @@
 import 'package:flutter/foundation.dart';
-import 'package:mboistats/main.dart'; 
 import 'package:mboistats/services/supabase_auth_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'dart:async';
 
-// Gunakan variabel 'supabase' global dari main.dart
-final _supabase = supabase;
+SupabaseClient get _supabase => Supabase.instance.client;
 
 class SupabaseDbService with ChangeNotifier {
   final SupabaseAuthService _authService;
@@ -22,25 +20,19 @@ class SupabaseDbService with ChangeNotifier {
   void checkCurrentUser() {
     final user = _authService.currentUser;
     if (user != null) {
-      print("DEBUG: DbService checkCurrentUser, user SUDAH login: ${user.id}");
       _listenToFavorites(user.id);
-    } else {
-      print("DEBUG: DbService checkCurrentUser, user BELUM login.");
     }
   }
   void _onAuthStateChanged(AuthState authState) {
     final user = authState.session?.user;
     if (user != null) {
-      print("DEBUG: State management sadar (aware) user login: ${user.id}");
       _listenToFavorites(user.id);
     } else {
-      print("DEBUG: State management sadar (aware) user logout.");
       _clearFavorites();
     }
   }
   void _listenToFavorites(String userId) {
     _favoriteStreamSubscription?.cancel();
-    print("DEBUG: Memulai listener favorit BARU untuk user: $userId");
     _favoriteStreamSubscription = _supabase
         .from('favorites')
         .stream(primaryKey: ['id'])
@@ -51,11 +43,10 @@ class SupabaseDbService with ChangeNotifier {
         _favoriteItems = list.map(_flattenItemData).toList();
         _favoriteIds =
             _favoriteItems.map((item) => generateItemId(item['item_type'], item['title'])).toSet();
-        print("DEBUG: Data favorit baru diterima dari stream. Count: ${_favoriteIds.length}");
         notifyListeners();
       },
       onError: (e) {
-        print("ERROR: Gagal mendengarkan stream favorit: $e");
+        debugPrint("Gagal mendengarkan stream favorit: $e");
       },
     );
   }
@@ -75,7 +66,6 @@ class SupabaseDbService with ChangeNotifier {
     _favoriteStreamSubscription?.cancel();
     _favoriteItems = [];
     _favoriteIds = {};
-    print("DEBUG: Data favorit dibersihkan (karena logout).");
     notifyListeners();
   }
   @override
@@ -94,20 +84,14 @@ class SupabaseDbService with ChangeNotifier {
   Future<void> addFavorite(Map<String, dynamic> item) async {
     final userId = _authService.currentUser?.id;
     if (userId == null) {
-        print("--- ERROR: ADD FAVORITE GAGAL (User ID NULL) ---");
-        return;
+      return;
     }
     final itemType = item['type'] as String? ?? 'unknown';
     final title = item['title'] as String? ?? 'Tanpa Judul';
     final itemId = generateItemId(itemType, title);
     if (_favoriteIds.contains(itemId)) {
-      print("DEBUG: ADD FAVORITE diabaikan, item sudah ada di state lokal.");
       return; 
     }
-    print("--- DEBUG: ADD FAVORITE ---");
-    print("User ID: $userId");
-    print("Item ID (Sangat Bersih): $itemId");
-    print("---------------------------");
     final Map<String, dynamic> itemData = Map.from(item);
     itemData.remove('type');
     itemData.remove('title');
@@ -124,29 +108,20 @@ class SupabaseDbService with ChangeNotifier {
         _favoriteItems.insert(0, newItem); 
         _favoriteIds.add(itemId);
       }
-      print("DEBUG: addFavorite manual notifyListeners()");
       notifyListeners();
     } catch (e) {
-      print("--- ERROR: ADD FAVORITE GAGAL ---");
-      print("Error: $e");
-      print("---------------------------------");
+      debugPrint("Gagal menambahkan favorit: $e");
     }
   }
   Future<void> removeFavorite(String? itemType, String? itemTitle) async {
     final userId = _authService.currentUser?.id;
     if (userId == null) {
-      print("--- ERROR: REMOVE FAVORITE GAGAL (User ID NULL) ---");
       return;
     }
     final itemId = generateItemId(itemType, itemTitle);
     if (!_favoriteIds.contains(itemId)) {
-      print("DEBUG: REMOVE FAVORITE diabaikan, item tidak ada di state lokal.");
       return;
     }
-    print("--- DEBUG: REMOVE FAVORITE ---");
-    print("User ID: $userId");
-    print("Item ID (Sangat Bersih): $itemId");
-    print("------------------------------");
     try {
       await _supabase
           .from('favorites')
@@ -155,12 +130,9 @@ class SupabaseDbService with ChangeNotifier {
       _favoriteItems.removeWhere((item) => 
           generateItemId(item['item_type'], item['title']) == itemId);
       _favoriteIds.remove(itemId);
-      print("DEBUG: removeFavorite manual notifyListeners()");
       notifyListeners();
     } catch (e) {
-      print("--- ERROR: REMOVE FAVORITE GAGAL ---");
-      print("Error: $e");
-      print("----------------------------------");
+      debugPrint("Gagal menghapus favorit: $e");
     }
   }
 }

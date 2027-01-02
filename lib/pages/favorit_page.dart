@@ -1,20 +1,9 @@
 import 'package:flutter/material.dart';
-// --- PERUBAHAN IMPORT ---
+import 'package:mboistats/services/supabase_auth_service.dart';
 import 'package:mboistats/services/supabase_db_service.dart';
-import 'package:provider/provider.dart';
-// --- AKHIR PERUBAHAN ---
 import 'package:mboistats/theme.dart';
-import 'dart:convert'; 
-// HAPUS: 'package:flutter_file_downloader/flutter_file_downloader.dart';
-// HAPUS: 'package:html/parser.dart' show parse;
-// HAPUS: 'package:html_unescape/html_unescape.dart';
-// HAPUS: 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
-// HAPUS: 'dart:io';
-// HAPUS: 'package:permission_handler/permission_handler.dart';
 import 'package:fluttertoast/fluttertoast.dart';
-
-// --- TAMBAHAN BARU ---
-import 'package:mboistats/utils/download_helper.dart'; // Import helper baru kita
+import 'package:mboistats/utils/download_helper.dart';
 
 class FavoritPage extends StatefulWidget {
   const FavoritPage({Key? key}) : super(key: key);
@@ -24,9 +13,21 @@ class FavoritPage extends StatefulWidget {
 }
 
 class _FavoritPageState extends State<FavoritPage> {
+  late final SupabaseDbService _dbService;
+
+  @override
+  void initState() {
+    super.initState();
+    _dbService = SupabaseDbService(SupabaseAuthService());
+  }
+
+  @override
+  void dispose() {
+    _dbService.dispose();
+    super.dispose();
+  }
 
   Widget _buildFavoriteItem(BuildContext context, Map<String, dynamic> item) {
-    // ... (Logika _buildFavoriteItem tidak berubah) ...
     final String itemType = item['item_type'] ?? 'unknown'; 
     final bool isPublikasi = itemType == 'publikasi';
     final bool isInfografis = itemType == 'infografis';
@@ -136,7 +137,7 @@ class _FavoritPageState extends State<FavoritPage> {
   Widget build(BuildContext context) {
     return WillPopScope(
       onWillPop: () async {
-        Navigator.of(context).pop(); // Cukup pop() saja
+        Navigator.of(context).pop();
         return false;
       },
       child: Scaffold(
@@ -144,12 +145,13 @@ class _FavoritPageState extends State<FavoritPage> {
           title: const Text('Favorit Saya'),
           leading: IconButton(
             icon: Image.asset('assets/icons/left-arrow.png', height: 25),
-            onPressed: () => Navigator.of(context).pop(), // Cukup pop() saja
+            onPressed: () => Navigator.of(context).pop(),
           ),
         ),
-        body: Consumer<SupabaseDbService>(
-          builder: (context, dbService, child) {
-            final favoriteItems = dbService.favoriteItems;
+        body: ListenableBuilder(
+          listenable: _dbService,
+          builder: (context, child) {
+            final favoriteItems = _dbService.favoriteItems;
             if (favoriteItems.isEmpty) {
               return Center(
                 child: Text(
@@ -170,8 +172,6 @@ class _FavoritPageState extends State<FavoritPage> {
     );
   }
 
-  // --- PERUBAHAN DI SINI ---
-  // Logika dialog ini sekarang memanggil DownloadHelper
   void _showItemDialog(
       BuildContext context,
       Map<String, dynamic> item) {
@@ -182,29 +182,29 @@ class _FavoritPageState extends State<FavoritPage> {
     final bool isPublikasi = itemType == 'publikasi';
     final bool isInfografis = itemType == 'infografis';
     final bool isBrs = itemType == 'brs';
-    final dbService = context.read<SupabaseDbService>();
-    final String favoriteKey = dbService.generateItemId(itemType, itemTitle);
-    bool isCurrentlyFavorited = dbService.favoriteIds.contains(favoriteKey);
+    final String favoriteKey = _dbService.generateItemId(itemType, itemTitle);
+    bool isCurrentlyFavorited = _dbService.favoriteIds.contains(favoriteKey);
 
-    // Fungsi callback untuk toggle favorit
     void toggleFavorite() async {
       try {
         bool newStatus = !isCurrentlyFavorited;
         
         if (newStatus) {
           Map<String, dynamic> itemToAdd = Map.from(item);
-          itemToAdd['type'] = itemType; 
-          
-          await dbService.addFavorite(itemToAdd);
+          itemToAdd.remove('id');
+          itemToAdd.remove('user_id');
+          itemToAdd.remove('created_at');
+          itemToAdd.remove('item_id');
+          itemToAdd['type'] = itemType;
+          itemToAdd['title'] = itemTitle;
+          await _dbService.addFavorite(itemToAdd);
+          Fluttertoast.showToast(msg: "Ditambahkan ke favorit.");
         } else {
-          await dbService.removeFavorite(itemType, itemTitle);
+          await _dbService.removeFavorite(itemType, itemTitle);
+          Fluttertoast.showToast(msg: "Dihapus dari favorit.");
         }
-        
-        // Update status lokal di dalam dialog
-        isCurrentlyFavorited = newStatus;
-                          
       } catch (e) {
-        print("Error toggling favorite: $e");
+        debugPrint("Error toggling favorite: $e");
       }
     }
 
@@ -230,26 +230,19 @@ class _FavoritPageState extends State<FavoritPage> {
         isCurrentlyFavorited: isCurrentlyFavorited,
       );
     } else {
-      // Fallback untuk tipe yang tidak dikenal
       showDialog(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(itemTitle),
-          content: const Text("Tipe data favorit ini tidak dikenali."),
+          content: const Text("Detail untuk tipe item ini tidak tersedia."),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text("Tutup"),
             )
           ],
-        )
+        ),
       );
     }
   }
-
-  // HAPUS: Semua metode di bawah ini telah dipindahkan ke DownloadHelper
-  // Future<void> _downloadFile(...) { ... }
-  // Future<bool> _checkPermission() { ... }
-  // void _openPdfDirectly(...) { ... }
-  // HAPUS: class PDFViewer { ... }
 }

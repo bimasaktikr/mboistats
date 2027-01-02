@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mboistats/models/youtube_video.dart';
 import 'package:mboistats/services/youtube_service.dart';
 import 'package:mboistats/theme.dart';
-import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher_string.dart'; // <-- Pastikan import ini ada
+import 'package:url_launcher/url_launcher_string.dart';
 
 class YoutubeListPage extends StatefulWidget {
   const YoutubeListPage({Key? key}) : super(key: key);
@@ -13,7 +12,7 @@ class YoutubeListPage extends StatefulWidget {
 }
 
 class _YoutubeListPageState extends State<YoutubeListPage> {
-  late YoutubeService _youtubeService;
+  late YouTubeService _youtubeService;
 
   final List<YoutubeVideo> _videos = [];
   
@@ -28,13 +27,17 @@ class _YoutubeListPageState extends State<YoutubeListPage> {
   bool _isError = false;
   String _errorMessage = '';
 
-  final DateFormat _dateFormatter = DateFormat('dd MMM yyyy');
+  String _formatDate(DateTime dt) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}';
+  }
+
   final String _youtubeChannelUrl = 'https://www.youtube.com/@bpskotamalang';
 
   @override
   void initState() {
     super.initState();
-    _youtubeService = YoutubeService(); 
+    _youtubeService = YouTubeService(); 
     _fetchPage(1); 
   }
 
@@ -129,12 +132,12 @@ class _YoutubeListPageState extends State<YoutubeListPage> {
                 child: OutlinedButton.icon(
                   icon: Icon(Icons.calendar_today, size: 16, color: blue1),
                   label: Text(
-                    _startDate == null ? 'Tanggal Mulai' : _dateFormatter.format(_startDate!),
+                    _startDate == null ? 'Tanggal Mulai' : _formatDate(_startDate!),
                     style: regular14.copyWith(color: blue1),
                   ),
                   onPressed: () => _selectDate(context, true),
                   style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: blue1.withOpacity(0.5)),
+                    side: BorderSide(color: blue1.withValues(alpha: 0.5)),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                 ),
@@ -144,12 +147,12 @@ class _YoutubeListPageState extends State<YoutubeListPage> {
                 child: OutlinedButton.icon(
                   icon: Icon(Icons.calendar_today, size: 16, color: blue1),
                   label: Text(
-                    _endDate == null ? 'Tanggal Akhir' : _dateFormatter.format(_endDate!),
+                    _endDate == null ? 'Tanggal Akhir' : _formatDate(_endDate!),
                     style: regular14.copyWith(color: blue1),
                   ),
                   onPressed: () => _selectDate(context, false),
                   style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: blue1.withOpacity(0.5)),
+                    side: BorderSide(color: blue1.withValues(alpha: 0.5)),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
                 ),
@@ -381,7 +384,7 @@ class _YoutubeListPageState extends State<YoutubeListPage> {
     String formattedDate = '';
     try {
       final DateTime publishedDate = DateTime.parse(video.publishedAt);
-      formattedDate = _dateFormatter.format(publishedDate);
+      formattedDate = _formatDate(publishedDate);
     } catch (e) {
       formattedDate = ''; 
     }
@@ -398,7 +401,7 @@ class _YoutubeListPageState extends State<YoutubeListPage> {
           borderRadius: BorderRadius.circular(12.0),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.08),
+              color: Colors.black.withValues(alpha: 0.08),
               blurRadius: 10.0,
               offset: const Offset(0, 4),
             ),
@@ -454,7 +457,7 @@ class _YoutubeListPageState extends State<YoutubeListPage> {
                       width: 50,
                       height: 50,
                       decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.6),
+                        color: Colors.black.withValues(alpha: 0.6),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.play_arrow,

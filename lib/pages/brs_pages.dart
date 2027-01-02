@@ -1,23 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_file_downloader/flutter_file_downloader.dart';
-import 'package:fluttertoast/fluttertoast.dart';
-import 'package:http/http.dart' as http;
+import 'package:mboistats/components/bps_cover_image.dart';
 import 'package:mboistats/components/footer.dart';
 import 'package:mboistats/components/global_pdf_viewer.dart';
+import 'package:mboistats/services/bps_api_service.dart';
 import 'package:mboistats/theme.dart';
 import 'package:saf/saf.dart';
-import 'dart:convert';
 import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
-import 'dart:io';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:html_unescape/html_unescape.dart';
 import 'package:html/parser.dart' show parse;
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:mboistats/services/logger_service.dart';
-import 'package:mboistats/services/recommendation_service.dart';
-import 'package:open_file/open_file.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:mboistats/utils/download_helper.dart';
 
 class BeritaPages extends StatefulWidget {
   const BeritaPages({Key? key}) : super(key: key);
@@ -89,6 +82,44 @@ class _BeritaPageState extends State<BeritaPages> {
       isLoading = true;
     });
 
+    // 1. Jika tanpa filter sektor, utamakan BPS WebAPI live agar cover & PDF selalu HTTP 200
+    if (_selectedSector == 'semua') {
+      try {
+        final brs = await BpsApiService.fetchLiveContentList(
+          model: 'pressrelease',
+          page: currentPage,
+        );
+        if (mounted) {
+          setState(() {
+            if (brs.isNotEmpty) {
+              dataBRS.addAll(brs.map((item) => {
+                'id': item['id']?.toString(),
+                'title': item['title'] ?? '',
+                'thumbnail': item['cover_url'] ?? item['thumbnail'] ?? '',
+                'pdf': item['content_url'] ?? item['pdf'] ?? '',
+                'rl_date': item['rl_date'],
+                'abstract': item['abstract'],
+                'size': item['size'],
+                'created_at': item['created_at'],
+              }));
+              dataBRS.sort(_compareByNewest);
+              currentPage++;
+              if (brs.length < 10) {
+                hasMore = false;
+              }
+            } else {
+              hasMore = false;
+            }
+            isLoading = false;
+          });
+        }
+        return;
+      } catch (e) {
+        debugPrint("Error fetching BRS from BPS API: $e");
+      }
+    }
+
+    // 2. Fallback / filter sektor menggunakan Supabase contents
     try {
       final from = (currentPage - 1) * 20;
       final to = from + 19;
@@ -117,6 +148,7 @@ class _BeritaPageState extends State<BeritaPages> {
         setState(() {
           if (list.isNotEmpty) {
             dataBRS.addAll(list.map((item) => {
+              'id': item['id']?.toString(),
               'title': item['title'] ?? item['item_name'],
               'thumbnail': item['cover_url'],
               'pdf': item['content_url'],
@@ -130,36 +162,8 @@ class _BeritaPageState extends State<BeritaPages> {
           isLoading = false;
         });
       }
-      return;
     } catch (e) {
-      print("Error fetching BRS from Supabase: $e");
-    }
-
-    // Fallback to BPS API if Supabase fails
-    try {
-      final String apiUrl = "https://webapi.bps.go.id/v1/api/list/model/pressrelease/lang/ind/domain/3573/page/$currentPage/key/9db89e91c3c142df678e65a78c4e547f";
-      final response = await http.get(Uri.parse(apiUrl), headers: {'User-Agent': 'Mozilla/5.0'});
-
-      if (response.statusCode == 200) {
-        final parsedResponse = json.decode(response.body);
-        final brs = List<Map<String, dynamic>>.from(parsedResponse["data"][1]);
-
-        if (mounted) {
-          setState(() {
-            if (brs.isNotEmpty) {
-              dataBRS.addAll(brs);
-              dataBRS.sort(_compareByNewest);
-              currentPage++;
-            } else {
-              hasMore = false;
-            }
-            isLoading = false;
-          });
-        }
-      } else {
-        if (mounted) setState(() => isLoading = false);
-      }
-    } catch (_) {
+      debugPrint("Error fetching BRS from Supabase: $e");
       if (mounted) setState(() => isLoading = false);
     }
   }
@@ -299,28 +303,20 @@ class _BeritaPageState extends State<BeritaPages> {
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                       clipBehavior: Clip.hardEdge,
-                                      child: thumbnail.isNotEmpty
-                                          ? Image.network(
-                                              thumbnail,
-                                              headers: const {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
-                                              width: double.infinity,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (context, error, stackTrace) =>
-                                                  Center(
-                                                child: Icon(
-                                                  Icons.newspaper,
-                                                  color: dark3,
-                                                  size: 40,
-                                                ),
-                                              ),
-                                            )
-                                          : Center(
-                                              child: Icon(
-                                                Icons.newspaper,
-                                                color: dark3,
-                                                size: 40,
-                                              ),
-                                            ),
+                                      child: BpsCoverImage(
+                                        imageUrl: thumbnail,
+                                        title: title,
+                                        contentType: 'brs',
+                                        width: double.infinity,
+                                        fit: BoxFit.cover,
+                                        fallback: Center(
+                                          child: Icon(
+                                            Icons.newspaper,
+                                            color: dark3,
+                                            size: 40,
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(height: 8),
@@ -405,7 +401,15 @@ class _BeritaPageState extends State<BeritaPages> {
                   onPressed: () async {
                     Navigator.pop(context);
                     String fileName = dataBRS[index]["title"];
-                    await downloadAndShowConfirmation(context, pdfUrl, fileName);
+                    final contentId = dataBRS[index]["id"] as String?;
+                    final coverUrl = dataBRS[index]["thumbnail"] as String?;
+                    await downloadAndShowConfirmation(
+                      context,
+                      pdfUrl,
+                      fileName,
+                      contentId: contentId,
+                      coverUrl: coverUrl,
+                    );
                   },
                   child: const Text("Unduh"),
                 ),
@@ -413,15 +417,17 @@ class _BeritaPageState extends State<BeritaPages> {
                   onPressed: () {
                     Navigator.pop(context);
                     String fileName = dataBRS[index]["title"];
+                    final contentId = dataBRS[index]["id"] as String?;
                     LoggerService.logActivity(
-                      actionType: 'view_pdf',
+                      actionType: 'view_brs_pdf',
                       contentType: 'brs',
+                      contentId: contentId,
                       sectorCategory: LoggerService.classifySector(fileName),
                       itemName: fileName,
                       coverUrl: dataBRS[index]["thumbnail"],
                       contentUrl: pdfUrl,
                     );
-                    openPdfDirectly(context, pdfUrl, fileName);
+                    openPdfDirectly(context, pdfUrl, fileName, contentId: contentId);
                   },
                   child: const Text("Buka PDF"),
                 ),
@@ -433,169 +439,38 @@ class _BeritaPageState extends State<BeritaPages> {
     );
   }
 
-  Future<void> downloadAndShowConfirmation(BuildContext context, String pdfUrl, String fileName) async {
+  Future<void> downloadAndShowConfirmation(
+    BuildContext context,
+    String pdfUrl,
+    String fileName, {
+    String? contentId,
+    String? coverUrl,
+  }) async {
     final item = dataBRS.firstWhere((x) => x['pdf'] == pdfUrl, orElse: () => {});
-    final coverUrl = item['thumbnail'] as String?;
+    final resolvedCover = coverUrl ?? item['thumbnail'] as String?;
+    final resolvedId = contentId ?? item['id'] as String?;
 
-    if (Platform.isIOS) {
-      try {
-        Fluttertoast.showToast(
-          msg: "Menyiapkan berkas BRS...",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-
-        final response = await http.get(Uri.parse(pdfUrl));
-        if (response.statusCode == 200) {
-          final dir = await getTemporaryDirectory();
-          final cleanName = fileName.replaceAll(RegExp(r'[^\w\s\-\.]'), '_');
-          final filePath = '${dir.path}/$cleanName.pdf';
-          final file = File(filePath);
-          await file.writeAsBytes(response.bodyBytes);
-
-          LoggerService.logActivity(
-            actionType: 'download_file',
-            sectorCategory: LoggerService.classifySector(fileName),
-            itemName: fileName,
-            coverUrl: coverUrl,
-            contentUrl: pdfUrl,
-          );
-
-          await OpenFile.open(filePath);
-        } else {
-          throw Exception("Gagal mengunduh berkas dari server.");
-        }
-      } catch (error) {
-        Fluttertoast.showToast(
-          msg: "Gagal mengunduh: $error",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-      }
-      return;
-    }
-
-    if (await _checkPermission()) {
-      try {
-        Fluttertoast.showToast(
-          msg: "Berkas BRS sedang diunduh.",
-          toastLength: Toast.LENGTH_LONG,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-
-        String cleanFileName = fileName;
-        if (!cleanFileName.toLowerCase().endsWith('.pdf')) {
-          cleanFileName = '$cleanFileName.pdf';
-        }
-
-        FileDownloader.downloadFile(
-          url: pdfUrl,
-          name: cleanFileName,
-          downloadDestination: DownloadDestinations.publicDownloads,
-          onProgress: (fileName, double progress) {},
-          onDownloadCompleted: (String path) {
-            // Fallback rename jika file terunduh dengan ekstensi .php karena redirect server BPS
-            final decodedPath = Uri.decodeFull(path);
-            if (decodedPath.endsWith('.php')) {
-              try {
-                final file = File(decodedPath);
-                final newPath = decodedPath.replaceAll('.php', '.pdf');
-                if (file.existsSync()) {
-                  file.renameSync(newPath);
-                } else {
-                  // Coba gunakan path mentah jika file disimpan dengan %20 literal
-                  final rawFile = File(path);
-                  final rawNewPath = path.replaceAll('.php', '.pdf');
-                  if (rawFile.existsSync()) {
-                    rawFile.renameSync(rawNewPath);
-                  }
-                }
-              } catch (e) {
-                print("Gagal me-rename file: $e");
-              }
-            }
-
-            // Catat log aktivitas ke Supabase
-            LoggerService.logActivity(
-              actionType: 'download_file',
-              sectorCategory: LoggerService.classifySector(fileName),
-              itemName: fileName,
-              coverUrl: coverUrl,
-              contentUrl: pdfUrl,
-            );
-
-            Fluttertoast.showToast(
-              msg: 'Berita Resmi Statistik (BRS) "$fileName" telah disimpan.',
-              toastLength: Toast.LENGTH_LONG,
-              gravity: ToastGravity.CENTER,
-              backgroundColor: Colors.blue,
-              textColor: Colors.white,
-              fontSize: 16.0,
-            );
-          },
-          onDownloadError: (String error) {
-            Fluttertoast.showToast(
-              msg: "Gagal mengunduh berkas.",
-              toastLength: Toast.LENGTH_SHORT,
-              gravity: ToastGravity.CENTER,
-              backgroundColor: Colors.blue,
-              textColor: Colors.white,
-              fontSize: 16.0,
-            );
-          },
-        );
-      } catch (error) {
-        Fluttertoast.showToast(
-          msg: "Terjadi kesalahan saat mengunduh. \$error",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-      }
-    } else {
-      Fluttertoast.showToast(
-        msg: "Aplikasi belum diizinkan untuk mengakses penyimpanan.",
-        toastLength: Toast.LENGTH_SHORT,
-        gravity: ToastGravity.CENTER,
-        backgroundColor: Colors.blue,
-        textColor: Colors.white,
-        fontSize: 16.0,
-      );
-    }
+    await DownloadHelper.downloadDocument(
+      context,
+      url: pdfUrl,
+      fileName: fileName,
+      contentType: 'brs',
+      contentId: resolvedId,
+      coverUrl: resolvedCover,
+      sectorCategory: LoggerService.classifySector(fileName),
+    );
   }
 
-  Future<bool> _checkPermission() async {
-    if (Platform.isAndroid) {
-      final deviceInfo = DeviceInfoPlugin();
-      final androidInfo = await deviceInfo.androidInfo;
-      if (androidInfo.version.sdkInt >= 33) {
-        return true;
-      }
-      var permissionStatus = await Permission.storage.status;
-      if (permissionStatus.isDenied) {
-        permissionStatus = await Permission.storage.request();
-      }
-      return permissionStatus.isGranted;
-    }
-    return true;
-  }
-
-  void openPdfDirectly(BuildContext context, String pdfUrl, String title) {
+  void openPdfDirectly(BuildContext context, String pdfUrl, String title, {String? contentId}) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => GlobalPDFViewer(pdfUrl: pdfUrl, title: title),
+        builder: (context) => GlobalPDFViewer(
+          pdfUrl: pdfUrl,
+          title: title,
+          contentType: 'brs',
+          contentId: contentId,
+        ),
       ),
     );
   }

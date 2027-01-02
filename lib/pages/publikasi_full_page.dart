@@ -1,16 +1,11 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import 'package:fluttertoast/fluttertoast.dart';
-import 'package:open_file/open_file.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:flutter_file_downloader/flutter_file_downloader.dart';
-import 'package:mboistats/services/recommendation_service.dart';
-import 'dart:convert';
+import 'package:mboistats/components/bps_cover_image.dart';
 import 'package:mboistats/components/footer.dart';
+import 'package:mboistats/services/bps_api_service.dart';
 import 'package:mboistats/services/logger_service.dart';
 import 'package:mboistats/theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:mboistats/utils/download_helper.dart';
 
 class PublikasiFullPage extends StatefulWidget {
   const PublikasiFullPage({Key? key}) : super(key: key);
@@ -78,20 +73,48 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
     return yearB.compareTo(yearA);
   }
 
-  List<Map<String, dynamic>> get _filteredPublikasi {
-    if (_selectedSector == 'semua') return _dataPublikasi;
-    return _dataPublikasi.where((item) {
-      final title = (item['title'] ?? '').toString().toLowerCase();
-      final sector = LoggerService.classifySector(title).toLowerCase();
-      return sector == _selectedSector.toLowerCase() ||
-          title.contains(_selectedSector.toLowerCase());
-    }).toList();
-  }
-
   Future<void> _fetchDataPublikasi() async {
     if (_isLoading) return;
     setState(() => _isLoading = true);
 
+    // 1. Jika tanpa filter sektor, utamakan BPS WebAPI live agar cover & PDF selalu HTTP 200
+    if (_selectedSector == 'semua') {
+      try {
+        final publikasi = await BpsApiService.fetchLiveContentList(
+          model: 'publication',
+          page: _currentPage,
+        );
+        if (mounted) {
+          setState(() {
+            if (publikasi.isNotEmpty) {
+              _dataPublikasi.addAll(publikasi.map((item) => {
+                'id': item['id']?.toString(),
+                'title': item['title'] ?? '',
+                'cover': item['cover_url'] ?? item['cover'] ?? '',
+                'pdf': item['content_url'] ?? item['pdf'] ?? '',
+                'rl_date': item['rl_date'],
+                'abstract': item['abstract'],
+                'size': item['size'],
+                'created_at': item['created_at'],
+              }));
+              _dataPublikasi.sort(_compareByNewest);
+              _currentPage++;
+              if (publikasi.length < 10) {
+                _hasMore = false;
+              }
+            } else {
+              _hasMore = false;
+            }
+            _isLoading = false;
+          });
+        }
+        return;
+      } catch (e) {
+        debugPrint("Error fetching Publikasi from BPS API: $e");
+      }
+    }
+
+    // 2. Fallback / filter sektor menggunakan Supabase contents
     try {
       final from = (_currentPage - 1) * 20;
       final to = from + 19;
@@ -120,6 +143,7 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
         setState(() {
           if (list.isNotEmpty) {
             _dataPublikasi.addAll(list.map((item) => {
+              'id': item['id']?.toString(),
               'title': item['title'] ?? item['item_name'],
               'cover': item['cover_url'],
               'pdf': item['content_url'],
@@ -133,40 +157,8 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
           _isLoading = false;
         });
       }
-      return;
     } catch (e) {
-      print("Error fetching Publikasi from Supabase: $e");
-    }
-
-    // Fallback to BPS API
-    final String apiUrl =
-        "https://webapi.bps.go.id/v1/api/list/domain/3573/model/publication/lang/ind/page/$_currentPage/key/9db89e91c3c142df678e65a78c4e547f";
-
-    try {
-      final response = await http.get(Uri.parse(apiUrl), headers: {'User-Agent': 'Mozilla/5.0'});
-      if (response.statusCode == 200) {
-        final parsedResponse = json.decode(response.body);
-        if (parsedResponse["data"] != null && parsedResponse["data"][1] != null) {
-          final List<dynamic> publikasi = parsedResponse["data"][1];
-          if (publikasi.isEmpty) {
-            setState(() => _hasMore = false);
-          } else {
-            final list = List<Map<String, dynamic>>.from(publikasi);
-            setState(() {
-              _currentPage++;
-              _dataPublikasi.addAll(list);
-              _dataPublikasi.sort(_compareByNewest);
-            });
-          }
-        } else {
-          setState(() => _hasMore = false);
-        }
-      } else {
-        setState(() => _hasMore = false);
-      }
-    } catch (_) {
-      // Handle error quietly
-    } finally {
+      debugPrint("Error fetching Publikasi from Supabase: $e");
       if (mounted) {
         setState(() => _isLoading = false);
       }
@@ -295,6 +287,7 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
                                     context: context,
                                     title: title,
                                     pdfUrl: pdfUrl,
+                                    contentId: item['id']?.toString(),
                                     coverUrl: coverUrl,
                                     abstractText: item['abstract'] ?? item['ringkasan'],
                                     releaseDate: item['rl_date'] ?? item['created_at']?.toString().split('T')[0],
@@ -314,28 +307,20 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                       clipBehavior: Clip.hardEdge,
-                                      child: coverUrl.isNotEmpty
-                                          ? Image.network(
-                                              coverUrl,
-                                              headers: const {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
-                                              fit: BoxFit.cover,
-                                              width: double.infinity,
-                                              errorBuilder: (context, error, stackTrace) =>
-                                                  Center(
-                                                child: Icon(
-                                                  Icons.book,
-                                                  color: dark3,
-                                                  size: 40,
-                                                ),
-                                              ),
-                                            )
-                                          : Center(
-                                              child: Icon(
-                                                Icons.book,
-                                                color: dark3,
-                                                size: 40,
-                                              ),
-                                            ),
+                                      child: BpsCoverImage(
+                                        imageUrl: coverUrl,
+                                        title: title,
+                                        contentType: 'publikasi',
+                                        fit: BoxFit.cover,
+                                        width: double.infinity,
+                                        fallback: Center(
+                                          child: Icon(
+                                            Icons.book,
+                                            color: dark3,
+                                            size: 40,
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(height: 8),
@@ -364,6 +349,7 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
     required BuildContext context,
     required String title,
     required String pdfUrl,
+    String? contentId,
     String? coverUrl,
     String? abstractText,
     String? releaseDate,
@@ -421,7 +407,7 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
                 TextButton(
                   onPressed: () async {
                     Navigator.pop(ctx);
-                    await _downloadAndOpenPdf(pdfUrl, title, coverUrl);
+                    await _downloadAndOpenPdf(pdfUrl, title, contentId, coverUrl);
                   },
                   child: const Text("Unduh"),
                 ),
@@ -429,8 +415,9 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
                   onPressed: () {
                     Navigator.pop(ctx);
                     LoggerService.logActivity(
-                      actionType: 'view_pdf',
+                      actionType: 'view_publikasi_pdf',
                       contentType: 'publikasi',
+                      contentId: contentId,
                       sectorCategory: LoggerService.classifySector(title),
                       itemName: title,
                       coverUrl: coverUrl,
@@ -439,7 +426,12 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
                     Navigator.pushNamed(
                       context,
                       '/pdf_viewer',
-                      arguments: {'pdfUrl': pdfUrl, 'title': title},
+                      arguments: {
+                        'pdfUrl': pdfUrl,
+                        'title': title,
+                        'contentType': 'publikasi',
+                        'contentId': contentId,
+                      },
                     );
                   },
                   child: const Text("Buka PDF"),
@@ -452,100 +444,15 @@ class _PublikasiFullPageState extends State<PublikasiFullPage> {
     );
   }
 
-  Future<void> _downloadAndOpenPdf(String pdfUrl, String fileName, String? coverUrl) async {
+  Future<void> _downloadAndOpenPdf(String pdfUrl, String fileName, String? contentId, String? coverUrl) async {
     final cleanSector = LoggerService.classifySector(fileName);
-
-    if (Platform.isIOS) {
-      try {
-        Fluttertoast.showToast(
-          msg: "Menyiapkan berkas...",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-
-        final response = await http.get(Uri.parse(pdfUrl));
-        if (response.statusCode == 200) {
-          final dir = await getTemporaryDirectory();
-          final cleanName = fileName.replaceAll(RegExp(r'[^\w\s\-\.]'), '_');
-          final filePath = '${dir.path}/$cleanName.pdf';
-          final file = File(filePath);
-          await file.writeAsBytes(response.bodyBytes);
-
-          LoggerService.logActivity(
-            actionType: 'download_file',
-            sectorCategory: cleanSector,
-            itemName: fileName,
-            coverUrl: coverUrl,
-            contentUrl: pdfUrl,
-          );
-
-          await OpenFile.open(filePath);
-        } else {
-          throw Exception("Gagal mengunduh berkas dari server.");
-        }
-      } catch (error) {
-        Fluttertoast.showToast(
-          msg: "Gagal mengunduh: $error",
-          toastLength: Toast.LENGTH_SHORT,
-          gravity: ToastGravity.CENTER,
-          backgroundColor: Colors.blue,
-          textColor: Colors.white,
-          fontSize: 16.0,
-        );
-      }
-      return;
-    }
-
-    try {
-      Fluttertoast.showToast(
-        msg: "Memulai unduhan...",
-        toastLength: Toast.LENGTH_SHORT,
-        gravity: ToastGravity.CENTER,
-        backgroundColor: Colors.blue,
-        textColor: Colors.white,
-      );
-
-      final cleanName = fileName.replaceAll(RegExp(r'[^\w\s\-\.]'), '_');
-      await FileDownloader.downloadFile(
-        url: pdfUrl,
-        name: cleanName.endsWith('.pdf') ? cleanName : '$cleanName.pdf',
-        onDownloadCompleted: (String path) {
-          LoggerService.logActivity(
-            actionType: 'download_file',
-            sectorCategory: cleanSector,
-            itemName: fileName,
-            coverUrl: coverUrl,
-            contentUrl: pdfUrl,
-          );
-          Fluttertoast.showToast(
-            msg: "Unduhan selesai.",
-            toastLength: Toast.LENGTH_SHORT,
-            gravity: ToastGravity.CENTER,
-            backgroundColor: Colors.blue,
-            textColor: Colors.white,
-          );
-        },
-        onDownloadError: (String error) {
-          Fluttertoast.showToast(
-            msg: "Gagal mengunduh: $error",
-            toastLength: Toast.LENGTH_SHORT,
-            gravity: ToastGravity.CENTER,
-            backgroundColor: Colors.red,
-            textColor: Colors.white,
-          );
-        },
-      );
-    } catch (e) {
-      Fluttertoast.showToast(
-        msg: "Gagal mengunduh: $e",
-        toastLength: Toast.LENGTH_SHORT,
-        gravity: ToastGravity.CENTER,
-        backgroundColor: Colors.red,
-        textColor: Colors.white,
-      );
-    }
+    await DownloadHelper.downloadDocument(
+      context,
+      url: pdfUrl,
+      fileName: fileName,
+      contentId: contentId,
+      coverUrl: coverUrl,
+      sectorCategory: cleanSector,
+    );
   }
 }

@@ -1,6 +1,4 @@
-//import 'dart:js';
 import 'package:flutter/material.dart';
-import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
 import 'package:mboistats/components/global_pdf_viewer.dart';
 import 'package:mboistats/components/global_image_viewer.dart';
 import 'package:mboistats/pages/brs_pages.dart';
@@ -79,6 +77,8 @@ class RouteManager {
         return GlobalPDFViewer(
           pdfUrl: args['pdfUrl']?.toString() ?? '',
           title: args['title']?.toString() ?? 'Dokumen Statistik',
+          contentType: args['contentType']?.toString(),
+          contentId: args['contentId']?.toString(),
         );
       } else if (args is String) {
         return GlobalPDFViewer(

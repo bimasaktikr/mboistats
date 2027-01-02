@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:mboistats/main.dart';
 import 'package:mboistats/components/footer.dart';
 import 'package:mboistats/components/menus.dart';
 import 'package:mboistats/components/recommendations.dart';
 import 'package:mboistats/components/recently_viewed.dart';
 import 'package:mboistats/services/youtube_service.dart';
+import 'package:mboistats/services/logger_service.dart';
+import 'package:mboistats/services/customer_api_service.dart';
 import 'package:mboistats/theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
@@ -17,20 +21,59 @@ class HomePage extends StatefulWidget {
   _HomePageState createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with RouteAware {
   Map<String, dynamic>? _liveStream;
   YoutubePlayerController? _youtubeController;
+  StreamSubscription<AuthState>? _authSubscription;
 
   @override
   void initState() {
     super.initState();
     _checkLiveStream();
+    _refreshUserData();
+    // Dengarkan perubahan auth (login / logout dari tab mana pun)
+    _authSubscription = Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+      if (mounted) {
+        _refreshUserData();
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final modalRoute = ModalRoute.of(context);
+    if (modalRoute != null) {
+      MyApp.routeObserver.subscribe(this, modalRoute);
+    }
   }
 
   @override
   void dispose() {
+    MyApp.routeObserver.unsubscribe(this);
+    _authSubscription?.cancel();
     _youtubeController?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didPopNext() {
+    // Dipanggil saat user kembali ke Beranda dari halaman lain (Profil, Detail Statistik, dll)
+    _checkLiveStream();
+    _refreshUserData();
+    setState(() {});
+  }
+
+  Future<void> _refreshUserData() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user != null && user.email != null) {
+      final profile = await CustomerApiService.getCustomerFromSupabase(user.email!);
+      if (profile?.name != null && mounted) {
+        CustomerApiService.setCachedUserName(profile!.name);
+        setState(() {});
+      }
+    }
   }
 
   Future<void> _checkLiveStream() async {
@@ -57,6 +100,12 @@ class _HomePageState extends State<HomePage> {
   String _getUserName() {
     final user = Supabase.instance.client.auth.currentUser;
     if (user != null) {
+      // 1. Prioritaskan nama kustom yang disimpan di user_all / cache
+      final cached = CustomerApiService.getCachedUserName();
+      if (cached != null && cached.trim().isNotEmpty) {
+        return cached.trim().split(' ').first;
+      }
+      // 2. Fallback ke metadata akun Supabase
       final metadata = user.userMetadata;
       if (metadata != null && metadata.containsKey('full_name')) {
         final name = metadata['full_name'].toString();
@@ -64,9 +113,9 @@ class _HomePageState extends State<HomePage> {
           return name.split(' ').first;
         }
       }
-      return 'Pengguna';
+      return 'Sahabat Data';
     }
-    return 'Tamu';
+    return 'Sahabat Data';
   }
 
   String _getGreeting() {
@@ -245,6 +294,58 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Widget _buildInformasiPelayananCard(bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+      child: Material(
+        color: isDark ? const Color(0xFF1E2830) : const Color(0xFFEBF7FC),
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () {
+            LoggerService.logActivity(
+              actionType: 'click_informasi_pelayanan',
+              sectorCategory: 'kontak',
+              itemName: 'Informasi Pelayanan',
+            );
+            Navigator.pushNamed(context, '/informasipelayanan');
+          },
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isDark ? const Color(0xFF2E4553) : const Color(0xFF70C5EA),
+                width: 1,
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Image.asset(
+                  'assets_v2/icons/informasi_pelayanan.png',
+                  width: 24,
+                  height: 24,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stackTrace) =>
+                      const Icon(Icons.support_agent_rounded, color: blueNormal, size: 24),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  'Informasi Pelayanan',
+                  style: pjsBold14.copyWith(
+                    color: isDark ? Colors.white : dark1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -327,9 +428,13 @@ class _HomePageState extends State<HomePage> {
                       // Live YouTube Banner (kondisional - hanya muncul saat live)
                       _buildLiveYouTubeBanner(isDark),
                       const SizedBox(height: 12),
+                      _buildInformasiPelayananCard(isDark),
+                      const SizedBox(height: 12),
                       RecommendationSection(),
-                      const SizedBox(height: 8),
-                      RecentlyViewedSection(),
+                      if (Supabase.instance.client.auth.currentUser != null) ...[
+                        const SizedBox(height: 8),
+                        RecentlyViewedSection(),
+                      ],
                       const SizedBox(height: 10),
                     ],
                   ),
